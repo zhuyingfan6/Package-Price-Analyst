@@ -1,0 +1,16 @@
+PROJECT PRICE ANALYSIS SNAPSHOT — SYNTHETIC TEST DATA
+COMMERCIAL COST COMPARISON REPORT: 2026 PRICE LEVEL VS. 2019–2024 HISTORICAL BASELINE
+Partial package coverage. Included PA3. Missing PA1, PA2, PA4, PB1, PB2, PB3, PB4, PB5, PB6.
+Reporting currency HKD. Historical source Demo-OA.xlsx / RawData_Inflated. Project source Demo-PA3.xlsx / Sch5Test, one of one eligible sheets read. Rates are synthetic.
+
+Summary: 5 project lines, 4 rate matches, 3 costed matches, 1 unmatched, 0 review exceptions. Comparable current cost HKD 1,155.00. Comparable historical cost HKD 900.00. Matched movement HKD +255.00 (+28.33%). Known unmatched scope HKD 110.00. Known priced scope HKD 1,265.00. Both costs use the same current quantities. The unconfirmed quantity on D is excluded on both sides.
+
+Matched detail in absolute-impact order. The first three lines are the ranked financial drivers.
+PA3 item A / Sample inspection / service 1 / lot / Price Level 2022 / benchmark 100.00 / current 140.00 / +40.00 (+40.00%) / qty 3 / impact +120.00 / CRITICAL OUTLIER / Demo-PA3.xlsx Sch5Test row 6 / Demo-OA.xlsx RawData_Inflated row 2.
+PA3 item B / Sample cleaning / service 2 / lot / Price Level 2022 / benchmark 100.00 / current 130.00 / +30.00 (+30.00%) / qty 3 / impact +90.00 / HIGH VARIANCE / Demo-PA3.xlsx Sch5Test row 7 / Demo-OA.xlsx RawData_Inflated row 3.
+PA3 item C / Sample touch-up / service 3 / lot / Price Level 2020 / benchmark 100.00 / current 115.00 / +15.00 (+15.00%) / qty 3 / impact +45.00 / unflagged / Demo-PA3.xlsx Sch5Test row 8 / Demo-OA.xlsx RawData_Inflated row 4.
+PA3 item D / Sample coupling adjustment / service 4 / lot / Price Level 2020 / benchmark 100.00 / current 90.00 / -10.00 (-10.00%) / qty unavailable, literal '- 0' / impact unavailable / unflagged / Demo-PA3.xlsx Sch5Test row 9 / Demo-OA.xlsx RawData_Inflated row 5.
+
+Ranked outliers: 1. A (+40.00%, HKD +120.00), 2. B (+30.00%, HKD +90.00). Other items are unflagged.
+Unmatched: PA3 item E / Sample protective cover / lot / qty 2 / unit rate 55.00 / current value 110.00 / Demo-PA3.xlsx Sch5Test row 10. No matching historical description.
+Audit: Nine packages are absent. No eligible sheets skipped in PA3. The snapshot uses one selected historical row per matching description, with no extra inflation or currency conversion. All five synthetic lines are shown here.

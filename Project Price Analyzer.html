@@ -1,0 +1,1182 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Project Price Analyzer</title>
+<style>
+:root {color-scheme:light; --ink:#14232e; --muted:#495d69; --line:#ccd8dd; --paper:#fff; --background:#f2f6f6; --accent:#14594f; --accent-hover:#0c483e}
+* {box-sizing:border-box}
+body {margin:0; background:var(--background); color:var(--ink); font:16px/1.55 system-ui,sans-serif}
+main {max-width:880px; margin:auto; padding:64px 28px 54px}
+header {margin-bottom:26px}
+h1,h2 {letter-spacing:-.035em; line-height:1.13; margin:0}
+h1 {font-size:clamp(2.25rem,6vw,3.45rem); font-weight:680}
+h2 {font-size:1.35rem}
+p {margin:10px 0 0}
+header p {max-width:63ch; color:var(--muted)}
+.card {background:var(--paper); border:1px solid var(--line); border-radius:14px; padding:26px; margin-top:18px}
+label {display:block; font-weight:650; margin-bottom:6px}
+.fields {display:grid; grid-template-columns:minmax(0,1fr) 110px; gap:20px; align-items:start; margin-top:19px}
+input {width:100%; min-width:0; height:44px; padding:5px; border:1px solid #91a5ad; border-radius:7px; color:var(--ink); background:white; font:inherit}
+input[type=text] {padding:8px 10px; text-transform:uppercase}
+input::file-selector-button {border:0; border-radius:4px; padding:5px 9px; margin-right:8px; font:inherit; color:var(--ink); background:#e5eeef; cursor:pointer}
+.hint {font-size:.88rem; color:var(--muted); margin-top:7px}
+button {padding:10px 15px; min-height:44px; border:1px solid #849ba1; border-radius:7px; background:white; color:var(--ink); font:inherit; font-weight:650; cursor:pointer}
+button:hover {background:#eef4f4}
+.primary {color:white; background:var(--accent); border-color:var(--accent)}
+.primary:hover {background:var(--accent-hover)}
+button:disabled {opacity:.7; cursor:progress}
+button:focus-visible,input:focus-visible {outline:3px solid #4f8997; outline-offset:3px}
+.actions {display:flex; flex-wrap:wrap; gap:9px; margin-top:20px}
+.metrics {display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; margin:17px 0}
+.metrics div {padding:12px 13px; border:1px solid var(--line); border-radius:8px; background:#f6f9f9}
+dt {font-size:.82rem; color:var(--muted)}
+dd {margin:0; font-weight:690; font-size:1.25rem}
+.state {margin-top:13px; color:var(--muted)}
+.error {color:#912c2b}
+details {margin-top:18px}
+summary {color:var(--accent); font-weight:650; cursor:pointer}
+textarea {width:100%; min-height:165px; margin-top:8px; border:1px solid #91a5ad; border-radius:7px; padding:10px; resize:vertical}
+[hidden] {display:none !important}
+@media (max-width:540px) {
+  main {padding:32px 15px}
+  .card {padding:18px}
+  .fields {grid-template-columns:1fr; gap:13px}
+  input[type=text] {width:105px}
+  .metrics {gap:6px}
+  .metrics div {padding:8px}
+}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Project Price Analyzer</h1>
+    <p>Compare the Sch5 schedules for PA1–PA4 and PB1–PB6 with the 2019–2024 OA baseline. Prepare one snapshot for Project Price Analysis in Copilot Studio.</p>
+  </header>
+  <section class="card" aria-labelledby="input-title">
+    <h2 id="input-title">Select workbooks</h2>
+    <form id="analysis-form">
+      <div class="fields">
+        <div>
+          <label for="workbooks">Historical and project workbooks</label>
+          <input id="workbooks" type="file" accept=".xlsx" multiple required aria-describedby="workbook-hint">
+          <p class="hint" id="workbook-hint">Select one OA workbook and every available .xlsx project workbook together. Include its package code, such as PA3, in each project filename.</p>
+        </div>
+        <div>
+          <label for="currency">Reporting currency</label>
+          <input id="currency" type="text" value="HKD" pattern="[A-Za-z]{3}" maxlength="3" required aria-describedby="currency-hint" spellcheck="false">
+          <p class="hint" id="currency-hint">Confirm the currency used when a project workbook omits it.</p>
+        </div>
+      </div>
+      <div class="actions"><button class="primary" id="analyze" type="submit">Analyze workbooks</button></div>
+      <p class="state" id="status" role="status" aria-live="polite">Workbooks are processed in this browser.</p>
+    </form>
+  </section>
+  <section class="card" id="results" aria-labelledby="result-title" hidden>
+    <h2 id="result-title">Analysis ready</h2>
+    <dl class="metrics">
+      <div><dt>Packages</dt><dd id="package-count"></dd></div>
+      <div><dt>Matched lines</dt><dd id="match-count"></dd></div>
+      <div><dt>Extended matches</dt><dd id="extended-count"></dd></div>
+    </dl>
+    <p id="coverage"></p>
+    <p class="hint">Attach one Copilot-Snapshot.txt file in the agent's test chat. You can also copy the snapshot below. The full report and CSV contain every extracted line.</p>
+    <div class="actions">
+      <button id="brief-download" class="primary" type="button">Download Copilot snapshot</button>
+      <button id="report-download" type="button">Download full report</button>
+      <button id="csv-download" type="button">Download line-item CSV</button>
+    </div>
+    <details><summary>View or copy the Copilot snapshot</summary><textarea id="brief-preview" readonly aria-label="Copilot snapshot text"></textarea></details>
+  </section>
+</main>
+<script>
+const readWorkbook = (() => {
+  const decoder = new TextDecoder("utf-8");
+  const children = (element, name) => Array.from(element?.children ?? []).filter(child => child.localName === name);
+  const child = (element, name) => children(element, name)[0];
+  const text = (element, name) => child(element, name)?.textContent ?? null;
+  const descendants = (element, name) => Array.from(element.getElementsByTagNameNS("*", name));
+  const maxEntry = 64 * 1024 * 1024;
+
+  function columnNumber(column) {
+    if (typeof column === "number") return column;
+    return [...column.toUpperCase().replaceAll("$", "")].reduce((value, letter) => value * 26 + letter.charCodeAt(0) - 64, 0);
+  }
+
+  function columnLetters(number) {
+    let name = "";
+    while (number > 0) {
+      number--;
+      name = String.fromCharCode(65 + number % 26) + name;
+      number = Math.floor(number / 26);
+    }
+    return name;
+  }
+
+  function address(reference) {
+    const match = /^\$?([A-Z]{1,3})\$?(\d+)$/i.exec(reference);
+    if (!match || Number(match[2]) < 1 || columnNumber(match[1]) > 16384 || Number(match[2]) > 1048576) {
+      throw new Error(`Invalid cell reference ${reference}`);
+    }
+    return { column: columnNumber(match[1]), row: Number(match[2]) };
+  }
+
+  function relativePath(parent, target) {
+    const result = target.startsWith("/") ? [] : parent.split("/").slice(0, -1);
+    for (const segment of target.split("/")) {
+      if (segment === "..") result.pop();
+      else if (segment && segment !== ".") result.push(segment);
+    }
+    return result.join("/");
+  }
+
+  async function unzip(file) {
+    const buffer = await file.arrayBuffer();
+    const bytes = new Uint8Array(buffer);
+    const view = new DataView(buffer);
+    let end = bytes.length - 22;
+    const firstPossibleEnd = Math.max(0, end - 65535);
+    for (; end >= firstPossibleEnd; end--) {
+      if (view.getUint32(end, true) === 0x06054b50 && end + 22 + view.getUint16(end + 20, true) === bytes.length) break;
+    }
+    if (end < firstPossibleEnd) throw new Error("The file is not a readable .xlsx archive.");
+    const count = view.getUint16(end + 10, true);
+    let cursor = view.getUint32(end + 16, true);
+    if (view.getUint16(end + 4, true) || view.getUint16(end + 6, true) || count === 0xffff) {
+      throw new Error("Split or ZIP64 workbooks are unsupported.");
+    }
+    const entries = new Map();
+    for (let i = 0; i < count; i++) {
+      if (cursor + 46 > end || view.getUint32(cursor, true) !== 0x02014b50) throw new Error("Unreadable ZIP directory.");
+      const nameLength = view.getUint16(cursor + 28, true);
+      const extraLength = view.getUint16(cursor + 30, true);
+      const commentLength = view.getUint16(cursor + 32, true);
+      const name = decoder.decode(bytes.subarray(cursor + 46, cursor + 46 + nameLength));
+      entries.set(name, {
+        flags: view.getUint16(cursor + 8, true),
+        method: view.getUint16(cursor + 10, true),
+        packed: view.getUint32(cursor + 20, true),
+        size: view.getUint32(cursor + 24, true),
+        local: view.getUint32(cursor + 42, true)
+      });
+      cursor += 46 + nameLength + extraLength + commentLength;
+    }
+
+    return {
+      async xml(path) {
+        const entry = entries.get(path);
+        if (!entry) throw new Error(`Missing Excel archive part ${path}`);
+        const { flags, method, packed, size, local } = entry;
+        if (flags & 1 || size > maxEntry || local + 30 > bytes.length || view.getUint32(local, true) !== 0x04034b50) {
+          throw new Error(`Unreadable Excel archive part ${path}`);
+        }
+        const start = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
+        if (start + packed > bytes.length || (method !== 0 && method !== 8)) throw new Error(`Unsupported archive entry ${path}`);
+        const data = bytes.subarray(start, start + packed);
+        let unpacked = data;
+        if (method === 8) {
+          const stream = new Blob([data]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
+          const reader = stream.getReader();
+          unpacked = new Uint8Array(size);
+          let written = 0;
+          try {
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              if (written + value.length > size) throw new Error(`Bad ZIP size for ${path}`);
+              unpacked.set(value, written);
+              written += value.length;
+            }
+          } finally {
+            await reader.cancel();
+          }
+          if (written !== size) throw new Error(`Bad ZIP size for ${path}`);
+        }
+        const doc = new DOMParser().parseFromString(decoder.decode(unpacked), "application/xml");
+        if (descendants(doc, "parsererror").length) throw new Error(`Invalid worksheet XML in ${path}`);
+        return doc.documentElement;
+      }
+    };
+  }
+
+  const builtInFormats = {
+    0: "General", 1: "0", 2: "0.00", 3: "#,##0", 4: "#,##0.00",
+    9: "0%", 10: "0.00%", 11: "0.00E+00", 14: "m/d/yy", 49: "@"
+  };
+
+  function formatCodes(styles) {
+    const custom = new Map(children(child(styles, "numFmts"), "numFmt").map(format => [
+      Number(format.getAttribute("numFmtId")), format.getAttribute("formatCode")
+    ]));
+    return children(child(styles, "cellXfs"), "xf").map(style => {
+      const id = Number(style.getAttribute("numFmtId"));
+      return custom.get(id) ?? builtInFormats[id] ?? "";
+    });
+  }
+
+  function stringValue(node) {
+    return children(node, "t").map(part => part.textContent).concat(
+      children(node, "r").map(part => text(part, "t") ?? "")
+    ).join("");
+  }
+
+  function sheetRows(xml, strings, formats) {
+    const rows = new Map();
+    let previousRow = 0;
+    for (const element of children(child(xml, "sheetData"), "row")) {
+      const index = Number(element.getAttribute("r")) || previousRow + 1;
+      previousRow = index;
+      const cells = new Map();
+      let previousColumn = 0;
+      for (const node of children(element, "c")) {
+        const ref = node.getAttribute("r");
+        const column = ref ? address(ref).column : previousColumn + 1;
+        previousColumn = column;
+        const type = node.getAttribute("t");
+        const raw = text(node, "v");
+        const formulaNode = child(node, "f");
+        const formula = formulaNode?.textContent || (formulaNode ? "[unsupported formula encoding]" : null);
+        let value = null;
+        let error = null;
+        if (type === "inlineStr") value = stringValue(child(node, "is"));
+        else if (type === "s" && raw !== null && raw !== "") value = strings[Number(raw)] ?? null;
+        else if (type === "str" || type === "d") value = raw;
+        else if (type === "e" && raw) error = raw;
+        else if (raw !== null && raw !== "") {
+          if (type === "b") value = raw === "1";
+          else if (Number.isFinite(Number(raw))) value = Number(raw);
+          else error = `Invalid numeric value ${raw}`;
+        }
+        if (value !== null || formula || error) {
+          cells.set(columnLetters(column), {
+            value, formula, format: formats[Number(node.getAttribute("s"))] ?? "", error
+          });
+        }
+      }
+      if (cells.size) rows.set(index, cells);
+    }
+    return rows;
+  }
+
+  function sameValue(a, b) {
+    return typeof a === "string" && typeof b === "string" ? a.toUpperCase() === b.toUpperCase() : a === b;
+  }
+
+  function asNumber(value) {
+    if (value === null) return 0;
+    if (typeof value === "number" || typeof value === "boolean") return Number(value);
+    // PA3 writes negative zero as text. The workbook's subtotal formula coerces it to zero.
+    if (typeof value === "string" && /^-\s+0(?:\.0+)?$/.test(value.trim())) return 0;
+    if (typeof value === "string" && value.trim() && Number.isFinite(Number(value))) return Number(value);
+    throw new Error(`Non-numeric value in calculation: ${value}`);
+  }
+
+  function evaluateFormula(input, sheet, get) {
+    const pattern = /\s*(?:("(?:[^"]|"")*"|'(?:[^']|'')*'!|(?:[A-Za-z_][A-Za-z0-9_.]*)!|\$?[A-Za-z]{1,3}\$?\d+\b|(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|[A-Za-z_][A-Za-z0-9_.]*|<>|>=|<=|[-+*/%^():,=<>&]))/y;
+    const tokens = [];
+    const formula = input.replace(/^=/, "").trim();
+    while (pattern.lastIndex < formula.length) {
+      const match = pattern.exec(formula);
+      if (!match) throw new Error("Unsupported formula syntax");
+      tokens.push(match[1]);
+    }
+    let cursor = 0;
+    const peek = () => tokens[cursor];
+    const take = () => tokens[cursor++];
+    const accept = value => peek() === value && Boolean(take());
+    function requireToken(value) {
+      if (!accept(value)) throw new Error(`Expected ${value} in formula`);
+    }
+
+    function operands(first, second, length, makeValue) {
+      if (first > second || length > 100000) throw new Error("Range is invalid or too large for local calculation");
+      return Array.from({ length }, (_, index) => makeValue(first + index));
+    }
+
+    function reference(firstToken) {
+      const sheetName = firstToken.endsWith("!")
+        ? firstToken.slice(0, -1).replace(/^'|'$/g, "").replaceAll("''", "'")
+        : sheet;
+      const first = address(firstToken.endsWith("!") ? (take() ?? "") : firstToken);
+      if (!accept(":")) return () => get(sheetName, first.row, first.column);
+      const last = address(take() ?? "");
+      return () => {
+        const width = last.column - first.column + 1;
+        const height = last.row - first.row + 1;
+        if (width <= 0 || height <= 0 || width * height > 100000) throw new Error("Range is invalid or too large for local calculation");
+        return operands(first.row, last.row, height, row =>
+          operands(first.column, last.column, width, column => () => get(sheetName, row, column))
+        );
+      };
+    }
+
+    function functionCall(name, args) {
+      if (name === "IF" && args.length === 3) return args[0]() ? args[1]() : args[2]();
+      if (name === "OR" && args.length) return args.some(arg => Boolean(arg()));
+      if (name === "AND" && args.length) return args.every(arg => Boolean(arg()));
+      if (name === "SUM") {
+        let total = 0;
+        for (const arg of args) {
+          const value = arg();
+          if (Array.isArray(value)) {
+            for (const row of value) for (const getCell of row) {
+              const cell = getCell();
+              if (typeof cell === "number") total += cell;
+            }
+          } else {
+            total += asNumber(value);
+          }
+        }
+        return total;
+      }
+      if (name === "MATCH" && args.length === 3 && args[2]() === 0) {
+        const sought = args[0]();
+        const range = args[1]();
+        if (!Array.isArray(range) || (range.length > 1 && range[0].length > 1)) throw new Error("MATCH expects one row or column");
+        const index = range.flat().findIndex(getCell => sameValue(sought, getCell()));
+        if (index < 0) throw new Error("Exact MATCH returned no result");
+        return index + 1;
+      }
+      if (name === "INDEX" && args.length === 3) {
+        const range = args[0]();
+        const row = args[1]();
+        const column = args[2]();
+        if (!Array.isArray(range) || !Number.isInteger(row) || !Number.isInteger(column) || !range[row - 1]?.[column - 1]) {
+          throw new Error("INDEX points outside its source range");
+        }
+        return range[row - 1][column - 1]();
+      }
+      throw new Error(`Function ${name} is unsupported in this formula`);
+    }
+
+    function primary() {
+      const token = take();
+      if (token === undefined) throw new Error("Incomplete formula");
+      if (token === "(") {
+        const result = expression(0);
+        requireToken(")");
+        return result;
+      }
+      if (token === "+" || token === "-") {
+        const operand = primary();
+        return () => (token === "-" ? -1 : 1) * asNumber(operand());
+      }
+      if (token.startsWith('"')) return () => token.slice(1, -1).replaceAll('""', '"');
+      if (/^[\d.]/.test(token)) return () => Number(token);
+      if (accept("(")) {
+        const args = [];
+        if (peek() !== ")") do { args.push(expression(0)); } while (accept(","));
+        requireToken(")");
+        return () => functionCall(token.toUpperCase(), args);
+      }
+      if (/^(?:TRUE|FALSE)$/i.test(token)) return () => token.toUpperCase() === "TRUE";
+      return reference(token);
+    }
+
+    const precedence = { "=": 1, "<>": 1, ">": 1, "<": 1, ">=": 1, "<=": 1, "&": 2, "+": 3, "-": 3, "*": 4, "/": 4, "^": 5 };
+    const operations = {
+      "=": (a,b) => sameValue(a ?? "", b ?? ""),
+      "<>": (a,b) => !sameValue(a ?? "", b ?? ""),
+      ">": (a,b) => a > b, "<": (a,b) => a < b, ">=": (a,b) => a >= b, "<=": (a,b) => a <= b,
+      "&": (a,b) => String(a ?? "") + String(b ?? ""),
+      "+": (a,b) => asNumber(a) + asNumber(b), "-": (a,b) => asNumber(a) - asNumber(b),
+      "*": (a,b) => asNumber(a) * asNumber(b), "/": (a,b) => asNumber(a) / asNumber(b),
+      "^": (a,b) => asNumber(a) ** asNumber(b)
+    };
+
+    function expression(minimum) {
+      let left = primary();
+      while (accept("%")) {
+        const previous = left;
+        left = () => asNumber(previous()) / 100;
+      }
+      while (precedence[peek()] >= minimum) {
+        const op = take();
+        const right = expression(precedence[op] + 1);
+        const previous = left;
+        left = () => operations[op](previous(), right());
+      }
+      return left;
+    }
+
+    const resolve = expression(1);
+    if (cursor !== tokens.length) throw new Error("Unsupported trailing formula arguments");
+    const result = resolve();
+    if (Array.isArray(result) || (typeof result === "number" && !Number.isFinite(result))) throw new Error("Formula has no usable scalar result");
+    return result;
+  }
+
+  return async function readWorkbook(file) {
+    const zip = await unzip(file);
+    const root = await zip.xml("_rels/.rels");
+    const officeDocument = children(root, "Relationship").find(rel => rel.getAttribute("Type").endsWith("/officeDocument"));
+    if (!officeDocument || officeDocument.getAttribute("TargetMode") === "External") throw new Error("This file does not contain an Excel workbook.");
+    const workbookPath = relativePath("", officeDocument.getAttribute("Target"));
+    const [workbook, relationships] = await Promise.all([
+      zip.xml(workbookPath),
+      zip.xml(relativePath(workbookPath, `_rels/${workbookPath.split("/").at(-1)}.rels`))
+    ]);
+    const rels = children(relationships, "Relationship").filter(rel => rel.getAttribute("TargetMode") !== "External");
+    const linkedPart = kind => rels.find(rel => rel.getAttribute("Type").endsWith(`/${kind}`));
+    const resolvePart = rel => relativePath(workbookPath, rel.getAttribute("Target"));
+    const sharedPart = linkedPart("sharedStrings");
+    const stylesPart = linkedPart("styles");
+    const [sharedXml, styleXml] = await Promise.all([
+      sharedPart ? zip.xml(resolvePart(sharedPart)) : null,
+      stylesPart ? zip.xml(resolvePart(stylesPart)) : null
+    ]);
+    const strings = children(sharedXml, "si").map(stringValue);
+    const formats = formatCodes(styleXml);
+    const relationMap = new Map(rels.map(rel => [rel.getAttribute("Id"), rel]));
+    const sheets = [];
+    for (const entry of children(child(workbook, "sheets"), "sheet")) {
+      const id = [...entry.attributes].find(attribute => attribute.localName === "id")?.value;
+      const relation = relationMap.get(id);
+      if (!relation) throw new Error(`Missing worksheet relationship for ${entry.getAttribute("name")}`);
+      const name = entry.getAttribute("name");
+      const kind = relation.getAttribute("Type").split("/").at(-1);
+      const rows = kind === "worksheet" ? sheetRows(await zip.xml(resolvePart(relation)), strings, formats) : new Map();
+      sheets.push({ name, rows, kind });
+    }
+
+    const byName = new Map(sheets.map(sheet => [sheet.name.toUpperCase(), sheet]));
+    const computed = new Map();
+    const active = new Set();
+    function get(sheetName, row, column) {
+      const sheet = byName.get(sheetName.toUpperCase());
+      if (!sheet) throw new Error(`Unknown worksheet ${sheetName}`);
+      const letters = columnLetters(columnNumber(column));
+      const key = `${sheet.name}!${letters}${row}`;
+      const cell = sheet.rows.get(row)?.get(letters);
+      if (cell?.error) throw new Error(`${key}: ${cell.error}`);
+      if (cell?.value != null || !cell?.formula) return cell?.value ?? null;
+      if (computed.has(key)) return computed.get(key);
+      if (active.has(key)) throw new Error(`Circular formula at ${key}`);
+      if (active.size > 100) throw new Error(`Formula chain is too deep at ${key}`);
+      active.add(key);
+      try {
+        const result = evaluateFormula(cell.formula, sheet.name, get);
+        computed.set(key, result);
+        return result;
+      } catch (error) {
+        throw new Error(`${key}: ${error.message}`);
+      } finally {
+        active.delete(key);
+      }
+    }
+
+    return { name: file.name, sheets, get };
+  };
+})();
+
+
+const PACKAGES = ["PA1", "PA2", "PA3", "PA4", "PB1", "PB2", "PB3", "PB4", "PB5", "PB6"];
+const PROJECT_HEADERS = {
+  item: ["item"],
+  description: ["detail description"],
+  unit: ["unit"],
+  quantity: ["est qty"],
+  rate: ["unit price"],
+  total: ["sub total price", "subtotal price"],
+  currency: ["currency", "currency code"]
+};
+const HISTORY_HEADERS = {
+  description: ["short text service description"],
+  unit: ["bun", "base unit of measure", "unit"],
+  base: ["unit price"],
+  year: ["price level", "price level year"],
+  adjusted: ["inflated unit price 2026 3 p a", "inflated unit price 2026", "2026 adjusted unit price"],
+  currency: ["currency po", "currency", "currency code"],
+  service: ["service", "service no", "service number"]
+};
+const tidy = value => String(value ?? "").normalize("NFKC").replace(/\s+/gu, " ").trim();
+const descriptionKey = value => tidy(value).toLowerCase().replace(/[‐‑–—]/gu, "-").replace(/[’‘]/gu, "'");
+const headerKey = value => tidy(value).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+const unitKey = value => {
+  const key = descriptionKey(value);
+  return ({ each:"ea", metre:"m", metres:"m", meter:"m", meters:"m", squaremetre:"m2", "square metre":"m2", "square meter":"m2" })[key] ?? key;
+};
+const finite = value => typeof value === "number" && Number.isFinite(value);
+function numberValue(value) {
+  if (finite(value)) return value;
+  const str = tidy(value);
+  // Preserve blank, dash, and the source's spaced "- 0" placeholder as unknown.
+  if (!/^[+-]?(?:(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?|\.\d+)$/.test(str)) return null;
+  const parsed = Number(str.replace(/,/g, ""));
+  return finite(parsed) ? parsed : null;
+}
+function priceYear(value) {
+  const year = numberValue(value);
+  return Number.isInteger(year) && year >= 2019 && year <= 2024 ? year : null;
+}
+function headerFields(rows, definitions) {
+  const found = {};
+  for (const row of rows) {
+    for (const [col, cell] of row ?? []) {
+      const label = headerKey(cell.value);
+      const field = Object.keys(definitions).find(key => definitions[key].includes(label));
+      if (field) (found[field] ??= new Set()).add(col);
+    }
+  }
+  return found;
+}
+function headerComplete(fields, required) {
+  return required.every(key => fields[key]?.size === 1);
+}
+function headerColumns(fields) {
+  return Object.fromEntries(Object.entries(fields).map(([key, columns]) => [key, [...columns][0]]));
+}
+function historyTable(book) {
+  const tables = [];
+  for (const sheet of book.sheets) {
+    for (const [row, cells] of sheet.rows) {
+      const fields = headerFields([cells], HISTORY_HEADERS);
+      const required = ["description", "unit", "base", "year", "currency"];
+      if (headerComplete(fields, required)) tables.push({ sheet, row, columns: headerColumns(fields) });
+    }
+  }
+  return tables;
+}
+function projectTableAt(sheet, row) {
+  const first = sheet.rows.get(row);
+  const required = ["item", "description", "unit", "quantity", "rate", "total"];
+  const single = headerFields([first], PROJECT_HEADERS);
+  if (headerComplete(single, required)) return { columns: headerColumns(single), end: row };
+  if (!Object.keys(single).length) return null;
+  const combined = headerFields([first, sheet.rows.get(row + 1)], PROJECT_HEADERS);
+  if (headerComplete(combined, required)) return { columns: headerColumns(combined), end: row + 1 };
+  return null;
+}
+function audit(issueList, source, note) { issueList.push({source, note}); }
+function getCell(book, sheet, row, col, issues) {
+  if (!col) return null;
+  try {
+    return book.get(sheet, row, col);
+  } catch (error) {
+    audit(issues, `${book.name} / ${sheet}!${col}${row}`, error.message ?? String(error));
+    return null;
+  }
+}
+function oaBaseline(book, table, issues) {
+  const {sheet, row: headerRow, columns} = table;
+  const sheetName = sheet.name;
+  const assumptions = book.sheets.find(tab => descriptionKey(tab.name) === "assumptions");
+  const recordedRate = assumptions ? numberValue(getCell(book, assumptions.name, 2, "B", issues)) : null;
+  const recordedYear = assumptions ? numberValue(getCell(book, assumptions.name, 3, "B", issues)) : null;
+  const fallback = recordedRate !== null && Math.abs(recordedRate - 0.03) < 1e-10 && recordedYear === 2026;
+  const method = fallback
+    ? `Uses the 2026-adjusted OA unit price. If the stated adjustment formula has no cache, uses raw unit price × 1.03^(2026 − Price Level), as specified in ${book.name} / ${assumptions.name}!B2:B3 and the source formula.`
+    : "Uses the source's 2026-adjusted OA price. Unavailable adjusted prices are left unresolved unless the source states the adjustment basis.";
+  const grouped = new Map();
+  let rebuilt = 0;
+  for (const row of sheet.rows.keys()) {
+    if (row <= headerRow) continue;
+    const read = key => getCell(book, sheetName, row, columns[key], issues);
+    const description = tidy(read("description"));
+    if (!description) continue;
+    const price = numberValue(read("base"));
+    const year = priceYear(read("year"));
+    const adjCell = sheet.rows.get(row).get(columns.adjusted);
+    let adjusted = numberValue(adjCell?.value);
+    if (adjusted === null && fallback && year !== null && price !== null) {
+      const formula = String(adjCell?.formula ?? "").toUpperCase().replace(/[\s$'=]/gu, "");
+      const baseRef = columns.base + row;
+      const yearRef = columns.year + row;
+      const compound = `${baseRef}*(1+ASSUMPTIONS!B2)^(ASSUMPTIONS!B3-${yearRef})`;
+      const guarded = `IF(OR(${yearRef}"",${baseRef}""),"",${compound})`;
+      if ((!adjCell?.formula && !tidy(adjCell?.value)) || formula === compound || formula === guarded) {
+        adjusted = price * (1 + recordedRate) ** (2026 - year);
+        rebuilt++;
+      }
+    }
+    const currency = tidy(read("currency")).toUpperCase();
+    const unit = tidy(read("unit"));
+    const service = tidy(read("service"));
+    const key = descriptionKey(description);
+    if (!grouped.has(key)) grouped.set(key, []);
+    grouped.get(key).push({year, rate: adjusted, unit, service, currency, row, description});
+  }
+  if (!grouped.size) throw new Error("The OA historical table contains no service descriptions.");
+  const selected = new Map();
+  let older = 0;
+  let equivalent = 0;
+  let conflicts = 0;
+  let badYears = 0;
+  for (const [key, records] of grouped) {
+    const valid = records.filter(row => row.year !== null);
+    if (valid.length < records.length) badYears++;
+    if (!valid.length) {
+      selected.set(key, {error:"OA Price Level missing or outside 2019–2024", rows:records});
+      continue;
+    }
+    const lastYear = valid.reduce((year, row) => Math.max(year, row.year), 0);
+    const latest = valid.filter(row => row.year === lastYear);
+    older += valid.length - latest.length;
+    const variants = new Set(latest.map(row => JSON.stringify([unitKey(row.unit), row.currency, row.rate])));
+    if (variants.size > 1) {
+      selected.set(key, {error:"Conflicting latest-year historical rows", rows:latest});
+      conflicts++;
+    } else {
+      equivalent += latest.length - 1;
+      selected.set(key, latest[0]);
+    }
+  }
+  audit(issues, `${book.name} / ${sheetName}`, `${grouped.size} normalized OA descriptions. ${older} older observations excluded, ${equivalent} equivalent latest-year duplicates collapsed, ${conflicts} latest-year price/unit/currency conflicts, ${badYears} descriptions with invalid years, and ${rebuilt} source adjustment calculations recovered.`);
+  for (const tab of book.sheets) {
+    if (tab.name !== sheetName && tab !== assumptions) audit(issues, `${book.name} / ${tab.name}`, "Tab outside the selected historical table.");
+  }
+  return {selected, method};
+}
+function getPackageId(name) {
+  const tokens = [...new Set(name.toUpperCase().match(/(?<![A-Z0-9])P(?:A[1-4]|B[1-6])(?![A-Z0-9])/g) ?? [])];
+  return tokens.length === 1 ? tokens[0] : null;
+}
+function explicitCurrency(value) {
+  const str = tidy(value).toUpperCase();
+  const codes = [...str.matchAll(/(?<![A-Z])(HKD|USD|CNY|RMB|EUR|GBP|JPY|SGD|AUD|CAD|TWD|CHF|NZD)(?![A-Z])/g)].map(match => match[1]);
+  if (/HK\$/.test(str)) codes.push("HKD");
+  if (/US\$/.test(str)) codes.push("USD");
+  if (/€/.test(str)) codes.push("EUR");
+  if (/£/.test(str)) codes.push("GBP");
+  return [...new Set(codes.map(code => code === "RMB" ? "CNY" : code))];
+}
+function itemWithFormat(value, format) {
+  const match = /^[#,]*0\.(0+)$/.exec(String(format ?? "").split(";")[0]);
+  return finite(value) && match ? value.toFixed(match[1].length) : tidy(value);
+}
+function extractProject(book, id, projectCurrency, issues) {
+  const lines = [];
+  const skippedTabs = [];
+  let analyzed = 0;
+  let bookCurrency = projectCurrency;
+  const summary = book.sheets.find(sheet => descriptionKey(sheet.name) === "target cost summary");
+  if (summary) {
+    const metadata = [];
+    for (const [row, cells] of summary.rows) {
+      if (row > 30) continue;
+      for (const [col, cell] of cells) {
+        if (!/price|currency|amount/i.test(tidy(cell.value))) continue;
+        const codes = explicitCurrency(cell.value);
+        if (codes.length) metadata.push({address:col + row, codes});
+      }
+    }
+    const codes = [...new Set(metadata.flatMap(entry => entry.codes))];
+    if (codes.length) {
+      bookCurrency = codes.length === 1 ? codes[0] : null;
+      audit(issues, `${book.name} / ${summary.name}!${metadata.map(entry => entry.address).join(", ")}`,
+        bookCurrency ? `Workbook currency confirmed as ${bookCurrency} by the price heading.` : "Conflicting workbook-level currency indicators.");
+    }
+  }
+  const targetTabs = book.sheets.filter(sheet => /^sch5/i.test(sheet.name));
+  for (const sheet of targetTabs) {
+    const source = `${book.name} / ${sheet.name}`;
+    let columns = null;
+    let end = 0;
+    const counts = { before: lines.length, quantity:0, rate:0, total:0, currency:0, missingDescription:0, noUnit:0 };
+    for (const [row, cells] of sheet.rows) {
+      for (const [column, cell] of cells) {
+        if (typeof cell.value !== "string") continue;
+        const note = tidy(cell.value);
+        if (/\b20\d{2}\s*[-–/]\s*\d{2,4}\b/u.test(note) && /\b(?:quoted price|price level|price basis)\b/iu.test(note)) {
+          audit(issues, `${source}!${column}${row}`, `Source price basis: ${note}`);
+        }
+      }
+      if (row <= end) continue;
+      const header = projectTableAt(sheet, row);
+      if (header) {
+        ({columns, end} = header);
+        continue;
+      }
+      if (!columns) continue;
+      const sameRow = key => cells.get(columns[key]);
+      const read = key => getCell(book, sheet.name, row, columns[key], issues);
+      let description = tidy(read("description"));
+      const unit = tidy(read("unit"));
+      let item = itemWithFormat(read("item"), sameRow("item")?.format);
+      if (!description) {
+        if (unit) counts.missingDescription++;
+        continue;
+      }
+      if (/^(?:grand\s+total|sub\s*[- ]?\s*total|total)(?:\s*:)?$/i.test(description)) continue;
+      const subtotalCell = sameRow("total");
+      if (!unit && !item && !sameRow("quantity")?.formula && !sameRow("rate")?.formula &&
+          numberValue(sameRow("quantity")?.value) === null && numberValue(sameRow("rate")?.value) === null &&
+          numberValue(subtotalCell?.value) === null) continue;
+      const rawQuantity = read("quantity");
+      const rawRate = read("rate");
+      const quantity = numberValue(rawQuantity);
+      const rate = numberValue(rawRate);
+      if (!unit && quantity === null && rate === null && numberValue(subtotalCell?.value) === null) continue;
+      if (!item) {
+        const prefixed = /^(\d+(?:\.\d+)+)[.\s]+(\S.*)$/u.exec(description);
+        if (prefixed) [, item, description] = prefixed;
+      }
+      if (!unit) counts.noUnit++;
+      if (quantity === null) counts.quantity++;
+      if (rate === null) counts.rate++;
+      const rawCurrency = tidy(read("currency"));
+      const codes = [...new Set([...explicitCurrency(rawCurrency), ...explicitCurrency(sameRow("rate")?.format), ...explicitCurrency(sameRow("total")?.format)])];
+      const currency = codes.length === 1 ? codes[0] : (!rawCurrency && !codes.length ? bookCurrency : null);
+      if (currency !== projectCurrency) counts.currency++;
+      // Keep the workbook subtotal available for audit. Extend known quantities
+      // at the current rate for consistent scope and comparison amounts.
+      const missingAmountInput = quantity === null || rate === null;
+      const workbookSubtotal = subtotalCell?.formula && missingAmountInput
+        ? numberValue(subtotalCell.value) : numberValue(read("total"));
+      const total = subtotalCell?.formula && missingAmountInput ? null : workbookSubtotal;
+      if (quantity !== null && rate !== null && total !== null &&
+          Math.abs(total - quantity * rate) > 0.011) {
+        audit(issues, `${source} / row ${row}`, "Quoted subtotal differs from estimated quantity × unit rate. Rate variance uses quantity × unit rate.");
+      }
+      const derived = missingAmountInput ? null : quantity * rate;
+      if (derived === null) counts.total++;
+      lines.push({id, book:book.name, sheet:sheet.name, row, item, description, unit, quantity, rate, total:derived, workbookSubtotal, currency,
+        quantityInput:quantity === null ? tidy(rawQuantity) : null, rateInput:rate === null ? tidy(rawRate) : null,
+        totalBasis:derived === null ? null : "Quantity × unit price"});
+    }
+    if (!columns) {
+      skippedTabs.push(sheet.name);
+      audit(issues, source, "Sch5 tab skipped because the six required headers could not be mapped unambiguously on one row or split across two rows.");
+      continue;
+    }
+    analyzed++;
+    const detail = [`${lines.length - counts.before} line items extracted`];
+    if (!lines.length || lines.length === counts.before) detail.push("No line items under the mapped headers");
+    if (counts.quantity) detail.push(`${counts.quantity} unknown estimated quantities`);
+    if (counts.rate) detail.push(`${counts.rate} unknown unit prices`);
+    if (counts.total) detail.push(`${counts.total} unknown subtotals`);
+    if (counts.currency) detail.push(`${counts.currency} currency discrepancies or unresolved currencies`);
+    if (counts.missingDescription) detail.push(`${counts.missingDescription} rows with unit but missing description excluded`);
+    if (counts.noUnit) detail.push(`${counts.noUnit} commercial rows missing a unit`);
+    audit(issues, source, detail.join(". ") + ".");
+  }
+  const skipped = book.sheets.filter(sheet => !/^sch5/i.test(sheet.name)).map(sheet => sheet.name);
+  if (skipped.length) audit(issues, book.name, `Tabs outside Sch5 scope (may provide formula dependencies): ${skipped.join(", ")}.`);
+  if (!targetTabs.length) audit(issues, book.name, "No Sch5 tabs found.");
+  return {lines, analyzed, expected:targetTabs.length, skippedTabs};
+}
+function compareLine(line, history, histBook, histSheet, projectCurrency) {
+  const found = history.get(descriptionKey(line.description));
+  if (!found) return {...line, status:"Unmatched", reason:"No exact normalized OA description"};
+  if (found.error) {
+    return {...line, status:"Review exception", histBook, histSheet, histRow:found.rows.map(row => row.row).join(", "), reason:found.error};
+  }
+  const historical = {service:found.service, year:found.year, historyRate:found.rate, histBook, histSheet, histRow:found.row};
+  const review = {...line, ...historical, status:"Review exception"};
+  if (!line.unit || !found.unit || unitKey(found.unit) !== unitKey(line.unit)) {
+    return {...review, reason:`Unit mismatch or missing unit. OA unit ${found.unit || "unavailable"}`};
+  }
+  if (line.currency !== projectCurrency || found.currency !== projectCurrency) {
+    return {...review, reason:`Currency discrepancy or unknown currency. Project ${line.currency || "unknown"}, OA ${found.currency || "unknown"}`};
+  }
+  if (found.rate === null || line.rate === null) {
+    return {...review, reason:line.rate === null ? "Project unit price unavailable" : "2026-adjusted historical unit price unavailable"};
+  }
+  const unitDelta = line.rate - found.rate;
+  const variance = found.rate > 0 ? unitDelta / found.rate : null;
+  const impact = line.quantity === null ? null : line.quantity * unitDelta;
+  const flag = variance > 0.30 + 1e-12 ? "CRITICAL OUTLIER" : variance > 0.15 + 1e-12 ? "HIGH VARIANCE" : "";
+  return {...line, ...historical, status:"Matched", min:found.rate, avg:found.rate, peak:found.rate,
+    peakDelta:unitDelta, peakVariance:variance, unitDelta, variance, impact, flag};
+}
+function sumValues(values) {
+  return values.length ? values.reduce((sum, value) => sum + value, 0) : null;
+}
+function aggregate(matched, unmatched, currency) {
+  const extended = matched.filter(line => line.impact !== null && line.quantity !== 0);
+  const baseline = sumValues(extended.map(line => line.quantity * line.historyRate));
+  const current = sumValues(extended.map(line => line.quantity * line.rate));
+  const impact = sumValues(extended.map(line => line.impact));
+  const unmatchedSpend = sumValues(unmatched.filter(line => line.currency === currency && line.total !== null).map(line => line.total));
+  return {extended:extended.length,current,baseline,impact,variance:baseline > 0 ? impact / baseline : null,unmatchedSpend};
+}
+async function analyzeFiles(files, projectCurrency, progress = () => {}) {
+  const books = [];
+  const issues = [];
+  for (const file of files) {
+    progress(`Reading ${file.name}`);
+    try { books.push(await readWorkbook(file)); }
+    catch (error) { audit(issues, file.name, `Workbook skipped: ${error.message ?? error}`); }
+  }
+  const anchors = books.map(book => [book, historyTable(book)]).filter(([, tables]) => tables.length);
+  if (anchors.length !== 1 || anchors[0][1].length !== 1) {
+    throw new Error("Select exactly one OA workbook containing one recognizable historical service table. Include the supplied OA workbook with the project files.");
+  }
+  const [histBook, [histTable]] = anchors[0];
+  const {selected, method} = oaBaseline(histBook, histTable, issues);
+  const projectBooks = new Map();
+  for (const book of books) {
+    if (book === histBook) continue;
+    const id = getPackageId(book.name);
+    if (!id) {
+      audit(issues, book.name, "Workbook skipped because filename has no unique PA1–PA4 or PB1–PB6 package code.");
+      continue;
+    }
+    if (!projectBooks.has(id)) projectBooks.set(id, []);
+    projectBooks.get(id).push(book);
+  }
+  const matched = [];
+  const unmatched = [];
+  const packages = [];
+  for (const id of PACKAGES) {
+    const entries = projectBooks.get(id) ?? [];
+    if (!entries.length) continue;
+    if (entries.length !== 1) {
+      audit(issues, id, `More than one workbook provided. Package excluded until one is selected: ${entries.map(entry => entry.name).join(", ")}.`);
+      continue;
+    }
+    const [book] = entries;
+    progress(`Comparing ${id}`);
+    const extracted = extractProject(book, id, projectCurrency, issues);
+    if (!extracted.lines.length) {
+      audit(issues, book.name, "No project line items extracted. Package excluded from coverage.");
+      continue;
+    }
+    const comparisons = extracted.lines.map(line => compareLine(line, selected, histBook.name, histTable.sheet.name, projectCurrency));
+    const found = comparisons.filter(line => !line.reason);
+    const excluded = comparisons.filter(line => line.reason);
+    for (const line of excluded) {
+      if (line.status === "Review exception") {
+        audit(issues, `${line.book} / ${line.sheet} / row ${line.row}`,
+          `${line.reason}. Historical source ${line.histBook} / ${line.histSheet} / row ${line.histRow}.`);
+      }
+    }
+    matched.push(...found);
+    unmatched.push(...excluded);
+    packages.push({id,name:book.name,sheets:extracted.analyzed,expectedSheets:extracted.expected,skippedTabs:extracted.skippedTabs,
+      matched:found.length,unmatched:excluded.filter(line => line.status === "Unmatched").length,
+      review:excluded.filter(line => line.status === "Review exception").length,
+      ...aggregate(found, excluded.filter(line => line.status === "Unmatched"), projectCurrency)});
+  }
+  if (!packages.length) {
+    const issue = issues.findLast(entry => /skipped|excluded|No Sch5/i.test(entry.note));
+    throw new Error(`No project package could be analyzed.${issue ? " " + issue.source + ": " + issue.note : ""}`);
+  }
+  audit(issues,"Currency", `The run assumes ${projectCurrency} when both the project row and workbook lack a currency indicator. The analyzer compares rows in the requested currency and makes no conversions.`);
+  audit(issues,"Project quantities and prices","Blanks, dashes and spaced - 0 values are placeholders. Entered numeric 0 is a valid observation. Blank or unresolved quantities do not enter extended matched costs.");
+  audit(issues,"Formula inputs","Uses saved formula values when available. Supports the supplied PA3 formula patterns when caches are absent. Open affected sources in Excel, recalculate, save a copy and rerun if an unresolved formula is reported.");
+  const impactRank = line => line.impact === null ? -1 : Math.abs(line.impact);
+  matched.sort((a,b) => impactRank(b) - impactRank(a));
+  const drivers = matched.filter(line => line.impact !== null && line.impact !== 0).slice(0,3);
+  const qualified = matched.filter(line => line.flag);
+  const outliers = qualified.sort((a,b) => b.variance - a.variance || (b.impact ?? 0) - (a.impact ?? 0)).slice(0,10);
+  const review = unmatched.filter(line => line.status === "Review exception");
+  const noMatch = unmatched.filter(line => line.status === "Unmatched");
+  return {historyName:histBook.name,historySheet:histTable.sheet.name,historicalMethod:method,projectCurrency,packages,
+    missing:PACKAGES.filter(id => !packages.some(pkg => pkg.id === id)), matched,unmatched:noMatch,review,
+    issues,drivers,outliers,outlierCount:qualified.length,totals:aggregate(matched,noMatch,projectCurrency)};
+}
+
+
+const reportTitle = "COMMERCIAL COST COMPARISON REPORT: 2026 PRICE LEVEL VS. 2019–2024 HISTORICAL BASELINE";
+const reportMoneyFormat = new Intl.NumberFormat("en-HK", {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+const reportQuantityFormat = new Intl.NumberFormat("en-HK", { maximumFractionDigits: 8 });
+
+function reportMoney(value) {
+  return Number.isFinite(value) ? reportMoneyFormat.format(Object.is(value, -0) ? 0 : value) : "Unavailable";
+}
+
+function reportPct(value) {
+  return Number.isFinite(value) ? `${reportMoney(value * 100)}%` : "Unavailable";
+}
+
+function reportQty(value) {
+  return Number.isFinite(value) ? reportQuantityFormat.format(value) : "Unavailable";
+}
+
+function reportText(value) {
+  return String(value ?? "")
+    .replace(/[\r\n\t]+/g, " ")
+    .trim();
+}
+
+function reportMarkdownText(value) {
+  return reportText(value).replace(/[\\|*_`\[\]<>]/g, "\\$&");
+}
+
+function reportMarkdownTable(header, rows) {
+  const row = (fields) => `| ${fields.map(reportMarkdownText).join(" | ")} |`;
+  return [row(header), row(header.map(() => "---")), ...rows.map(row)].join("\n");
+}
+
+function reportSource(book, sheet, row) {
+  const location = sheet ? ` → ${sheet}` : "";
+  const rowLabel = row !== null && row !== undefined && row !== "" ? ` → row ${row}` : "";
+  return `${book || "Unavailable"}${location}${rowLabel}`;
+}
+
+function reportCurrentSource(row) {
+  return reportSource(row.book, row.sheet, row.row);
+}
+
+function reportHistoricalSource(row) {
+  return reportSource(row.histBook, row.histSheet, row.histRow);
+}
+
+function reportShorten(value, limit) {
+  const text = reportText(value);
+  return text.length <= limit ? text : `${text.slice(0, limit - 1)}…`;
+}
+
+function makeReport(result, compact = false) {
+  const limits = compact
+    ? { matched: 15, unmatched: 8, review: 10, issues: 20, text: 360 }
+    : { matched: Infinity, unmatched: Infinity, review: Infinity, issues: Infinity, text: Infinity };
+  let markdown = renderComparisonReport(result, limits, compact);
+  if (!compact) return markdown;
+
+  const encoder = new TextEncoder();
+  while (encoder.encode(markdown).byteLength >= 25000) {
+    const field = ["issues", "unmatched", "review", "matched"].find((name) => limits[name] > 0);
+    if (!field) return renderComparisonReport(result, { ...limits, text: 100 }, compact);
+    limits[field] = Math.floor(limits[field] / 2);
+    markdown = renderComparisonReport(result, limits, compact);
+  }
+  return markdown;
+}
+
+function reportPriorityNotes(issues, matched, historicalName) {
+  const matchedSources = new Set(matched.map((row) => `${row.book} / ${row.sheet}`));
+  const priority = (entry) => {
+    const source = reportText(entry.source);
+    if (reportText(entry.note).startsWith("Source price basis:")) return 0;
+    if (!source.includes(" / ") || source.startsWith(`${historicalName} / `)) return 0;
+    if (matchedSources.has(source) || /skipped|excluded|missing headers|conflict/i.test(reportText(entry.note))) return 1;
+    return 2;
+  };
+  return [...issues].sort((left, right) => priority(left) - priority(right));
+}
+
+function renderComparisonReport(result, limits, compact) {
+  const {
+    historyName, historySheet, historicalMethod, projectCurrency, packages, missing,
+    matched, unmatched, review, issues, drivers, outliers, outlierCount, totals,
+  } = result;
+  const currency = reportMarkdownText(projectCurrency || "Currency unavailable");
+  const description = (row) => reportShorten(row.description, limits.text);
+  const itemName = (row) => [row.id, row.item].filter((part) => part != null && part !== "").join(" ");
+  const report = compact ? ["Project Price Analysis Snapshot", `# ${reportTitle}`] : [`# ${reportTitle}`];
+  const incomplete = packages.filter((pkg) => pkg.skippedTabs.length);
+  const coverageLabel = missing.length || incomplete.length ? "Partial coverage" : "Coverage";
+
+  if (compact) {
+    report.push("Companion files Commercial-Cost-Comparison.md and Project-Price-Line-Items.csv contain the complete schedules. The local report also lists all audit notes. Selected rows below may have shortened descriptions.");
+  }
+  report.push(
+    "## 1. Executive Summary",
+    `**${coverageLabel}.** Analysed ${packages.length} of 10 project packages. Included ${packages.map((entry) => reportMarkdownText(entry.id)).join(", ")}.${missing.length ? ` Missing or blocked ${missing.join(", ")}.` : ""}`,
+    `Historical source **${reportMarkdownText(reportSource(historyName, historySheet))}**. Project currency **${currency}**. ${reportMarkdownText(reportShorten(historicalMethod, compact ? 1800 : Infinity))}`,
+    `${matched.length} matched line(s). ${totals.extended} matched line(s) with known nonzero quantity support the aggregate comparison. ${unmatched.length} unmatched line(s). ${review.length} review exception(s).`,
+    reportMarkdownTable(
+      ["Scope", "Matched lines", "Extended lines", `Current at matched qty (${projectCurrency || "currency"})`, "Benchmark at matched qty", "Financial impact", "Variance", "Known unmatched current value", "Review exceptions"],
+      [
+        ["Available portfolio", matched.length, totals.extended, reportMoney(totals.current), reportMoney(totals.baseline), reportMoney(totals.impact), reportPct(totals.variance), reportMoney(totals.unmatchedSpend), review.length],
+        ...packages.map((pkg) => [pkg.id, pkg.matched, pkg.extended, reportMoney(pkg.current), reportMoney(pkg.baseline), reportMoney(pkg.impact), reportPct(pkg.variance), reportMoney(pkg.unmatchedSpend), pkg.review]),
+      ],
+    ),
+    "The package and portfolio figures use the source rows in Sections 2 and 4. Known unmatched current value includes lines without a historical description match that have an available current value in the reporting currency.",
+  );
+  if (incomplete.length) {
+    report.push(`Sch5 worksheet coverage is incomplete for ${incomplete.map((pkg) => pkg.id).join(", ")}. See the package reconciliation and audit notes.`);
+  }
+  const costDrivers = drivers.slice(0, 3).filter((row) => Number.isFinite(row.impact) && row.impact !== 0);
+  report.push(
+    "**Top cost drivers by absolute financial impact**",
+    costDrivers.length
+      ? costDrivers.map((row) => `- ${reportMarkdownText(itemName(row))} • ${reportMarkdownText(description(row))} • ${reportMoney(row.impact)} ${reportMarkdownText(row.currency || projectCurrency)}. Current source ${reportMarkdownText(reportCurrentSource(row))}. Historical source ${reportMarkdownText(reportHistoricalSource(row))}.`).join("\n")
+      : "No nonzero quantity-weighted cost driver was available for the covered packages.",
+  );
+
+  const matchedExcerpt = matched.slice(0, limits.matched);
+  report.push(
+    "## 2. Detailed Line-Item Variance Analysis (All Matched Items)",
+    `Showing ${matchedExcerpt.length} of ${matched.length} matched lines in financial-impact order. Figures with missing inputs are shown as Unavailable.`,
+  );
+  if (matchedExcerpt.length) {
+    report.push(reportMarkdownTable(
+      ["Package", "Item", "Service no.", "Description", "UoM", "Price Level", "Hist. min", "Hist. avg", "Hist. peak", "Selected benchmark", "2026 rate", "Delta per unit", "Variance vs benchmark", "Peak delta per unit", "Variance vs peak", "2026 qty", "2026 total", "Financial impact", "Flag", "Currency", "Current source", "Historical source"],
+      matchedExcerpt.map((row) => [
+        row.id, row.item, row.service, description(row), row.unit, row.year,
+        reportMoney(row.min), reportMoney(row.avg), reportMoney(row.peak),
+        reportMoney(row.historyRate), reportMoney(row.rate), reportMoney(row.unitDelta),
+        reportPct(row.variance), reportMoney(row.peakDelta), reportPct(row.peakVariance),
+        reportQty(row.quantity) + (row.quantityInput ? ` (source ${row.quantityInput})` : ""), reportMoney(row.total), reportMoney(row.impact),
+        row.flag, row.currency || projectCurrency, reportCurrentSource(row), reportHistoricalSource(row),
+      ]),
+    ));
+  }
+
+  report.push(
+    "## 3. Top 10 High-Variance & Critical Outliers (>15% Increase)",
+    outliers.length
+      ? `Showing ${outliers.length} of ${outlierCount} qualifying line(s) by percentage increase.\n\n` +
+        outliers.slice(0, 10).map((row) => `- ${reportMarkdownText(itemName(row))} • ${reportMarkdownText(description(row))} • **${reportMarkdownText(row.flag)}**. Current rate ${reportMoney(row.rate)} vs benchmark ${reportMoney(row.historyRate)} ${reportMarkdownText(row.currency || projectCurrency)} (${reportPct(row.variance)}). Quantity ${reportQty(row.quantity)} and financial impact ${reportMoney(row.impact)}. Current source ${reportMarkdownText(reportCurrentSource(row))}. Historical source ${reportMarkdownText(reportHistoricalSource(row))}.`).join("\n")
+      : "No matched item exceeds a 15% unit-rate increase.",
+  );
+
+  const unmatchedExcerpt = unmatched.slice(0, limits.unmatched);
+  report.push(
+    "## 4. Unmatched & New Scope Items (No 2019–2024 Baseline)",
+    `Showing ${unmatchedExcerpt.length} of ${unmatched.length} unmatched lines. Known current value is ${reportMoney(totals.unmatchedSpend)} ${currency}. A failed description match does not establish that the item is new scope.`,
+  );
+  if (unmatchedExcerpt.length) {
+    report.push(reportMarkdownTable(
+      ["Package", "Item", "Description", "UoM", "2026 qty", "2026 rate", "2026 total", "Currency", "Current source", "Reason"],
+      unmatchedExcerpt.map((row) => [
+        row.id, row.item, description(row), row.unit,
+        reportQty(row.quantity) + (row.quantityInput ? ` (source ${row.quantityInput})` : ""),
+        reportMoney(row.rate) + (row.rateInput ? ` (source ${row.rateInput})` : ""),
+        reportMoney(row.total), row.currency || "Unresolved", reportCurrentSource(row),
+        reportShorten(row.reason, limits.text),
+      ]),
+    ));
+  }
+
+  const orderedNotes = compact ? reportPriorityNotes(issues, matched, historyName) : issues;
+  const notesExcerpt = orderedNotes.slice(0, limits.issues);
+  const reviewExcerpt = review.slice(0, limits.review);
+  report.push(
+    "## 5. Data Gaps & Audit Notes",
+    `Showing ${notesExcerpt.length} of ${issues.length} recorded audit notes.`,
+  );
+  if (missing.length) report.push(`Files missing or blocked for ${missing.join(", ")}.`);
+  if (review.length) {
+    report.push(`Showing ${reviewExcerpt.length} of ${review.length} review exceptions. These rows have a historical description candidate and require review before comparison.`);
+  }
+  if (reviewExcerpt.length) {
+    report.push(reportMarkdownTable(["Package", "Item", "Description", "Project source", "Historical source", "Exception"],
+      reviewExcerpt.map((row) => [row.id, row.item, description(row), reportCurrentSource(row), reportHistoricalSource(row), row.reason])));
+  }
+  if (notesExcerpt.length) {
+    report.push(reportMarkdownTable(
+      ["Source", "Finding"],
+      notesExcerpt.map((entry) => [entry.source, reportShorten(entry.note, limits.text)]),
+    ));
+  }
+
+  report.push(
+    "## 6. Reconciliation & Sources",
+    "- Scope includes items in current worksheets whose tab names begin with Sch5. The package coverage below identifies the source workbooks.",
+    "- Match on normalized short description and verify unit and currency. Select one latest eligible historical observation per description. The min, average and peak columns each show that same 2026-adjusted rate. These columns describe the single selected observation.",
+    "- Unit-rate variance equals current rate minus the benchmark rate. Percentage divides by the positive benchmark rate. Line impact multiplies rate variance by the known estimated quantity. Portfolio and package figures use matched lines with nonzero known current quantities and extend both rates with those same quantities. A zero or missing denominator makes the percentage unavailable.",
+    "- HIGH VARIANCE applies above 15% and CRITICAL OUTLIER above 30%, using the unrounded percentage. Where both thresholds apply, the report displays the higher flag.",
+    "- Unmatched lines and review exceptions are outside the like-for-like variance. Missing or unresolved inputs are shown as Unavailable.",
+    reportMarkdownTable(["Package", "Source workbook", "Sch5 tabs analysed", "Skipped Sch5 tabs", "Matched", "Unmatched", "Review exceptions"],
+      packages.map((pkg) => [pkg.id, pkg.name, `${pkg.sheets} of ${pkg.expectedSheets}`, reportShorten(pkg.skippedTabs.join(", "), limits.text), pkg.matched, pkg.unmatched, pkg.review])),
+  );
+  return `${report.join("\n\n")}\n`;
+}
+
+function makeComparisonCsv(result) {
+  const header = [
+    "Status", "Package", "Item", "Service no.", "Description", "UoM",
+    "2026 quantity", "2026 rate", "2026 total", "Currency", "Price Level",
+    "Historical min", "Historical average", "Historical peak", "Selected historical rate",
+    "Unit variance vs benchmark", "Fractional change vs benchmark", "Unit variance vs peak",
+    "Fractional change vs peak", "Financial impact", "Flag", "Exception reason",
+    "Current workbook", "Current worksheet", "Current row",
+    "Historical workbook", "Historical worksheet", "Historical row", "Source quantity marker", "Source rate marker", "Subtotal basis", "Workbook subtotal",
+  ];
+  const fields = (row) => [
+    row.status, row.id, row.item, row.service, row.description, row.unit,
+    row.quantity, row.rate, row.total, row.currency || "Unresolved", row.year,
+    row.min, row.avg, row.peak, row.historyRate, row.unitDelta, row.variance,
+    row.peakDelta, row.peakVariance, row.impact, row.flag, row.reason,
+    row.book, row.sheet, row.row, row.histBook, row.histSheet, row.histRow, row.quantityInput, row.rateInput, row.totalBasis, row.workbookSubtotal,
+  ];
+  const escape = (value) => {
+    if (Number.isFinite(value)) return String(value);
+    const text = reportText(value);
+    const safeText = /^[=+@-]/.test(text) ? `'${text}` : text;
+    return `"${safeText.replace(/"/g, '""')}"`;
+  };
+  return "\uFEFF" + [
+    header,
+    ...result.matched.map(fields),
+    ...result.unmatched.map(fields),
+    ...result.review.map(fields),
+  ].map((row) => row.map(escape).join(",")).join("\r\n") + "\r\n";
+}
+
+</script>
+<script>
+const form = document.querySelector("#analysis-form");
+const workbooks = document.querySelector("#workbooks");
+const results = document.querySelector("#results");
+const analyze = document.querySelector("#analyze");
+const status = document.querySelector("#status");
+const currencyInput = document.querySelector("#currency");
+const briefPreview = document.querySelector("#brief-preview");
+let result = null;
+
+function clearResult() {
+  result = null;
+  results.hidden = true;
+  briefPreview.value = "";
+  status.classList.remove("error");
+  status.textContent = "Workbooks are processed in this browser.";
+}
+workbooks.addEventListener("change", clearResult);
+currencyInput.addEventListener("input", clearResult);
+
+form.addEventListener("submit", async event => {
+  event.preventDefault();
+  clearResult();
+  analyze.disabled = true;
+  workbooks.disabled = true;
+  currencyInput.disabled = true;
+  form.setAttribute("aria-busy", "true");
+  try {
+    if (typeof DecompressionStream !== "function") {
+      throw new Error("Open this analyzer in a current version of Chrome or Edge.");
+    }
+    const showProgress = message => { status.textContent = message; };
+    result = await analyzeFiles([...workbooks.files], currencyInput.value.trim().toUpperCase(), showProgress);
+    document.querySelector("#package-count").textContent = result.packages.length + " of 10";
+    document.querySelector("#match-count").textContent = result.matched.length.toLocaleString();
+    document.querySelector("#extended-count").textContent = result.totals.extended.toLocaleString();
+    const coverage = [];
+    if (result.missing.length) coverage.push("Missing or blocked packages: " + result.missing.join(", ") + ".");
+    const incomplete = result.packages.filter(pkg => pkg.skippedTabs.length);
+    if (incomplete.length) coverage.push("Unreadable Sch5 tabs in " + incomplete.map(pkg => pkg.id).join(", ") + ". See the full audit for tab names.");
+    document.querySelector("#coverage").textContent = coverage.join(" ") || "All ten packages and their Sch5 tabs were processed.";
+    briefPreview.value = makeReport(result, true);
+    status.textContent = "Finished analyzing the selected workbooks.";
+    results.hidden = false;
+  } catch (error) {
+    status.classList.add("error");
+    status.textContent = error.message || String(error);
+  } finally {
+    analyze.disabled = false;
+    workbooks.disabled = false;
+    currencyInput.disabled = false;
+    form.removeAttribute("aria-busy");
+  }
+});
+
+function downloadResult(filename, content, type) {
+  const href = URL.createObjectURL(new Blob([content], {type}));
+  const link = document.createElement("a");
+  link.href = href;
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(href), 1000);
+}
+document.querySelector("#brief-download").addEventListener("click", () => {
+  if (result) downloadResult("Copilot-Snapshot.txt", briefPreview.value, "text/plain;charset=UTF-8");
+});
+document.querySelector("#report-download").addEventListener("click", () => {
+  if (result) downloadResult("Commercial-Cost-Comparison.md", makeReport(result), "text/markdown;charset=UTF-8");
+});
+document.querySelector("#csv-download").addEventListener("click", () => {
+  if (result) downloadResult("Project-Price-Line-Items.csv", makeComparisonCsv(result), "text/csv;charset=UTF-8");
+});
+</script>
+</body>
+</html>
